@@ -281,7 +281,7 @@ private fun ScannerScreen(
     var barcodeInput by remember { mutableStateOf("8991003") }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
-    fun consumeQuotaAndReview(uriString: String, source: String) {
+    fun consumeQuotaAndReview(uriString: String, fileName: String?, source: String) {
         if (uiState.aiQuotaUsed >= uiState.activeAiQuotaMax) {
             onQuotaExceeded()
             return
@@ -289,7 +289,29 @@ private fun ScannerScreen(
         onUpdateState {
             it.copy(
                 aiQuotaUsed = it.aiQuotaUsed + 1,
-                portionUiState = it.portionUiState.copy(photoUri = uriString, captureSource = source)
+                portionUiState = run {
+                    val matchedIds = NutritionCatalog.foodIdsForFileName(fileName)
+                    val catalogById = NutritionCatalog.foods.associateBy { it.id }
+                    val newItems = matchedIds.mapIndexedNotNull { idx, id ->
+                        catalogById[id]?.let { food ->
+                            com.calmcalorie.app.ui.state.PortionReviewItem(
+                                uid = "scan_${System.currentTimeMillis()}_$idx",
+                                foodId = food.id,
+                                name = food.name,
+                                grams = if (id == "bumbu-kacang") 60 else 150,
+                                unit = PortionUnit.GRAM,
+                                cooking = if (id == "sate-ayam") CookingMethod.SAUTEED_OIL else CookingMethod.COOKED_PLAIN,
+                                verified = food.verified
+                            )
+                        }
+                    }
+                    it.portionUiState.copy(
+                        photoUri = uriString,
+                        fileName = fileName,
+                        captureSource = source,
+                        items = if (newItems.isNotEmpty()) newItems else it.portionUiState.items
+                    )
+                }
             )
         }
         onGoReview()
@@ -299,7 +321,7 @@ private fun ScannerScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            consumeQuotaAndReview(uri.toString(), "Gallery Photo Picker")
+            consumeQuotaAndReview(uri.toString(), uri.lastPathSegment, "Gallery Photo Picker")
         } else {
             statusMessage = "No photo selected from gallery."
         }
@@ -310,7 +332,7 @@ private fun ScannerScreen(
     ) { success: Boolean ->
         val uri = pendingCaptureUri
         if (success && uri != null) {
-            consumeQuotaAndReview(uri.toString(), "Camera Capture")
+            consumeQuotaAndReview(uri.toString(), uri.lastPathSegment, "Camera Capture")
         } else {
             statusMessage = "Camera capture cancelled."
         }
@@ -432,7 +454,7 @@ private fun PortionReviewScreen(
             Card {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(item.name, fontWeight = FontWeight.Bold)
-                    Text("Portion: ${item.grams}g · ${item.cooking.label}")
+                    Text("Portion: ${item.grams}g · ${item.cooking.shortLabel}")
                     Slider(
                         value = item.grams.toFloat(),
                         onValueChange = { newGrams ->
