@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CalmCalorie</string>
+    <string name="plan_free_no_ads">FREE · 0 ADS</string>
+    <string name="plan_pro_no_ads">PRO · 0 ADS</string>
+
+    <string name="nav_today">Today</string>
+    <string name="nav_scan">Log/Scan</string>
+    <string name="nav_diet">Diet</string>
+    <string name="nav_analytics">Analytics</string>
+
+    <string name="screen_onboarding">Onboarding &amp; TDEE</string>
+    <string name="screen_review">Portion Review</string>
+    <string name="screen_profile">Profile &amp; Billing</string>
+
+    <string name="badge_verified">Verified</string>
+    <string name="badge_ai_estimate">AI Estimate</string>
+    <string name="action_save_today">Save to Today</string>
+    <string name="action_delete_account">Delete Account &amp; All Data</string>
+    <string name="disclaimer_non_medical">CalmCalorie is for nutrition education and tracking only; it is not a substitute for medical diagnosis or treatment.</string>
+</resources>
