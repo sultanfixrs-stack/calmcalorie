@@ -58,7 +58,14 @@ jobs:
       - name: Show Error Summary on Failure
         if: failure()
         run: |
-          grep -E "e:|FAILURE:|Caused by:|Could not|Unresolved|Execution failed" build.log | tail -n 50 || tail -n 50 build.log
+          grep -E "e:|FAILURE:|Caused by:|Could not|Unresolved|Execution failed" build.log | tail -n 60 || tail -n 60 build.log
+
+      - name: Upload Build Log on Failure
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: calmcalorie-build-log
+          path: build.log
 
       - name: Upload Signed AAB
         uses: actions/upload-artifact@v4
