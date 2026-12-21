@@ -48,8 +48,20 @@ jobs:
             echo "RELEASE_KEY_PASSWORD=${{ secrets.ANDROID_KEY_PASSWORD }}" >> "$GITHUB_ENV"
           fi
 
+      - name: Ensure Gradle Wrapper JAR
+        run: |
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            gradle wrapper --gradle-version 8.13 --distribution-type bin --no-daemon
+          fi
+          chmod +x gradlew
+
       - name: Build Bundle
-        run: gradle bundleRelease --no-daemon --stacktrace
+        run: ./gradlew bundleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Show Error Summary on Failure
+        if: failure()
+        run: |
+          grep -E "e:|FAILURE:|Caused by:|Could not|Unresolved" build.log | tail -n 40 || tail -n 40 build.log
 
       - name: Upload Signed AAB
         uses: actions/upload-artifact@v4
