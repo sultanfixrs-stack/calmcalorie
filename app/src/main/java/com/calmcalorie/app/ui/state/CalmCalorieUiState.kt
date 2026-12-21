@@ -19,6 +19,8 @@ data class PortionReviewItem(
 )
 
 data class PortionUiState(
+    val photoUri: String? = null,
+    val captureSource: String? = null,
     val items: List<PortionReviewItem> = listOf(
         PortionReviewItem("r1", "nasi-putih", "Steamed White Rice", 150, PortionUnit.GRAM, CookingMethod.COOKED_PLAIN, true),
         PortionReviewItem("r2", "gado-gado", "Gado-Gado (Peanut Sauce)", 220, PortionUnit.GRAM, CookingMethod.COCONUT_MILK, false)

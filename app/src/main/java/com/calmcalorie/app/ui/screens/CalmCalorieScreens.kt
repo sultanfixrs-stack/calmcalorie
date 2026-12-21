@@ -1,5 +1,12 @@
 package com.calmcalorie.app.ui.screens
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -32,11 +40,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.calmcalorie.app.R
 import com.calmcalorie.app.model.CookingMethod
+import com.calmcalorie.app.model.NutritionCalculator
 import com.calmcalorie.app.model.NutritionCatalog
 import com.calmcalorie.app.model.PortionUnit
 import com.calmcalorie.app.ui.state.CalmCalorieUiState
@@ -44,8 +56,15 @@ import com.calmcalorie.app.ui.theme.MacroCarbs
 import com.calmcalorie.app.ui.theme.MacroFat
 import com.calmcalorie.app.ui.theme.MacroFiber
 import com.calmcalorie.app.ui.theme.MacroProtein
+import java.io.File
 
 enum class AppRoute { TODAY, SCANNER, REVIEW, DIET, ANALYTICS, ONBOARDING, PROFILE }
+
+private fun createCaptureUri(context: Context): Uri {
+    val dir = File(context.cacheDir, "captures").apply { mkdirs() }
+    val file = File(dir, "meal_${System.currentTimeMillis()}.jpg")
+    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,7 +127,7 @@ fun CalmCalorieRoot(
         }
     ) { innerPadding ->
         when (route) {
-            AppRoute.TODAY -> TodayScreen(uiState, innerPadding, onUpdateState, onOpenReview = { route = AppRoute.REVIEW })
+            AppRoute.TODAY -> TodayScreen(uiState, innerPadding, onOpenReview = { route = AppRoute.REVIEW })
             AppRoute.SCANNER -> ScannerScreen(
                 uiState = uiState,
                 padding = innerPadding,
@@ -131,13 +150,11 @@ fun CalmCalorieRoot(
             AppRoute.ONBOARDING -> OnboardingScreen(
                 uiState = uiState,
                 padding = innerPadding,
-                onUpdateState = onUpdateState,
                 onDone = { route = AppRoute.TODAY }
             )
             AppRoute.PROFILE -> ProfileScreen(
                 uiState = uiState,
                 padding = innerPadding,
-                onUpdateState = onUpdateState,
                 onOpenPaywall = { showPaywall = true },
                 onRequestDelete = { showDeleteConfirm = true }
             )
@@ -186,7 +203,6 @@ fun CalmCalorieRoot(
 private fun TodayScreen(
     uiState: CalmCalorieUiState,
     padding: PaddingValues,
-    onUpdateState: ((CalmCalorieUiState) -> CalmCalorieUiState) -> Unit,
     onOpenReview: () -> Unit
 ) {
     val targets = uiState.targets
@@ -215,10 +231,8 @@ private fun TodayScreen(
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(onClick = onOpenReview, modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.screen_review))
-                }
+            Button(onClick = onOpenReview, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.screen_review))
             }
         }
         items(uiState.logs, key = { it.id }) { entry ->
@@ -262,6 +276,71 @@ private fun ScannerScreen(
     onGoReview: () -> Unit,
     onQuotaExceeded: () -> Unit
 ) {
+    val context = LocalContext.current
+    var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
+    var barcodeInput by remember { mutableStateOf("8991003") }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    fun consumeQuotaAndReview(uriString: String, source: String) {
+        if (uiState.aiQuotaUsed >= uiState.activeAiQuotaMax) {
+            onQuotaExceeded()
+            return
+        }
+        onUpdateState {
+            it.copy(
+                aiQuotaUsed = it.aiQuotaUsed + 1,
+                portionUiState = it.portionUiState.copy(photoUri = uriString, captureSource = source)
+            )
+        }
+        onGoReview()
+    }
+
+    val galleryPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            consumeQuotaAndReview(uri.toString(), "Gallery Photo Picker")
+        } else {
+            statusMessage = "No photo selected from gallery."
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val uri = pendingCaptureUri
+        if (success && uri != null) {
+            consumeQuotaAndReview(uri.toString(), "Camera Capture")
+        } else {
+            statusMessage = "Camera capture cancelled."
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted: Boolean ->
+        onUpdateState { it.copy(cameraPermissionGranted = granted) }
+        if (granted) {
+            val uri = createCaptureUri(context)
+            pendingCaptureUri = uri
+            cameraLauncher.launch(uri)
+        } else {
+            statusMessage = "Camera permission denied."
+        }
+    }
+
+    fun launchCameraFlow() {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            val uri = createCaptureUri(context)
+            pendingCaptureUri = uri
+            cameraLauncher.launch(uri)
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -271,19 +350,42 @@ private fun ScannerScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Log & Scanner", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text("AI Quota: ${uiState.aiQuotaUsed}/${uiState.activeAiQuotaMax}")
-                    Button(
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { launchCameraFlow() }, modifier = Modifier.weight(1f)) {
+                            Text("Open Camera")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Upload Gallery")
+                        }
+                    }
+                    OutlinedTextField(
+                        value = barcodeInput,
+                        onValueChange = { barcodeInput = it },
+                        label = { Text("Barcode Lookup (e.g. 8991003)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
                         onClick = {
-                            if (uiState.aiQuotaUsed >= uiState.activeAiQuotaMax) {
-                                onQuotaExceeded()
+                            val match = NutritionCatalog.foods.firstOrNull { it.barcode == barcodeInput.trim() }
+                            if (match != null) {
+                                val entry = NutritionCalculator.calcEntry(match, 100, CookingMethod.COOKED_PLAIN)
+                                    .copy(slot = "Barcode")
+                                onUpdateState { it.copy(logs = it.logs + entry) }
+                                statusMessage = "Added ${match.name} via barcode."
                             } else {
-                                onUpdateState { it.copy(aiQuotaUsed = it.aiQuotaUsed + 1) }
-                                onGoReview()
+                                statusMessage = "Barcode not found. Try 8991003."
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Simulate AI Photo Scan -> Review")
+                        Text("Lookup Barcode")
                     }
+                    statusMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             }
         }
@@ -295,7 +397,7 @@ private fun ScannerScreen(
                         Text("${food.kcalPer100g.toInt()} kcal / 100g", style = MaterialTheme.typography.bodySmall)
                     }
                     OutlinedButton(onClick = {
-                        val entry = com.calmcalorie.app.model.NutritionCalculator.calcEntry(food, 100, CookingMethod.COOKED_PLAIN)
+                        val entry = NutritionCalculator.calcEntry(food, 100, CookingMethod.COOKED_PLAIN)
                             .copy(slot = "Quick Add")
                         onUpdateState { it.copy(logs = it.logs + entry) }
                     }) { Text("+ Log") }
@@ -316,6 +418,16 @@ private fun PortionReviewScreen(
         modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        uiState.portionUiState.photoUri?.let { uri ->
+            item {
+                Card {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Attached Photo (${uiState.portionUiState.captureSource ?: "Media"})", fontWeight = FontWeight.SemiBold)
+                        Text(uri, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
         items(uiState.portionUiState.items, key = { it.uid }) { item ->
             Card {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -354,7 +466,7 @@ private fun PortionReviewScreen(
                     val byId = NutritionCatalog.foods.associateBy { it.id }
                     val newEntries = uiState.portionUiState.items.mapNotNull { item ->
                         byId[item.foodId]?.let { food ->
-                            com.calmcalorie.app.model.NutritionCalculator.calcEntry(food, item.grams, item.cooking)
+                            NutritionCalculator.calcEntry(food, item.grams, item.cooking)
                         }
                     }
                     onUpdateState { it.copy(logs = it.logs + newEntries) }
@@ -431,7 +543,6 @@ private fun AnalyticsScreen(
 private fun OnboardingScreen(
     uiState: CalmCalorieUiState,
     padding: PaddingValues,
-    onUpdateState: ((CalmCalorieUiState) -> CalmCalorieUiState) -> Unit,
     onDone: () -> Unit
 ) {
     val t = uiState.targets
@@ -457,7 +568,6 @@ private fun OnboardingScreen(
 private fun ProfileScreen(
     uiState: CalmCalorieUiState,
     padding: PaddingValues,
-    onUpdateState: ((CalmCalorieUiState) -> CalmCalorieUiState) -> Unit,
     onOpenPaywall: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
